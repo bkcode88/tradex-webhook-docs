@@ -85,7 +85,8 @@ If you have a dedicated server or VPS with a public IP and want the fastest poss
 #### Important Note:
 It’s worth noting that **TradingView webhooks are not guaranteed to be delivered without delays or failures**. While TradingView provides webhook functionality for sending alerts, there are inherent limitations:
 - **Delivery Delays**: Webhooks may experience delays due to high volatility.
-- **Response Time Requirements**: TradingView expects a quick response (typically within milliseconds). If your application takes too long to respond, TradingView may retry the request or consider it failed.
+- **Response timeout**: TradingView [cancels a webhook request after three seconds][tv-webhooks]. A timeout does not establish whether the exchange accepted an order; inspect TradeX and exchange records before manually resending.
+- **Resubmission**: TradingView [retries HTTP 500–599 responses except 504](https://www.tradingview.com/support/solutions/43000735201-webhook-resubmission/) after five seconds, up to three resends (four sends including the original). This documented retry rule is separate from a request timeout.
 - **No Delivery Guarantees**: There are numerous reports online of missed or failed webhook deliveries.
 
 To mitigate these issues, consider using **Email Mode** as a fallback or running TradeX in **Dual Mode** (`MODE=both`) for redundancy.
@@ -339,13 +340,22 @@ separate processes, and an in-memory cache could not see what the other had
 already executed. It also survives a restart, so a crash cannot replay a
 signal.
 
-Two signals count as identical when every field except `PIN` matches. **If
-your strategy can legitimately fire the same order twice in quick
-succession, add a unique `ID` field to the alert** — when `ID` is present it
-alone decides identity, so genuine repeats always execute:
+Without an explicit `ID`, signals count as identical when every field
+except `PIN` matches. With an `ID`, that value alone decides identity across
+the shared store, even when exchange, symbol, side or quantity differs.
+
+Give each distinct logical event its own ID, namespaced across the alerts
+sharing this store. Keep the same event's ID unchanged across retries and
+webhook/email copies. Do not use `{{timenow}}` alone: TradingView documents
+its [one-second precision](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/),
+so different events firing in one second can collide and the later one
+can be suppressed.
+
+The ID below illustrates **one event**, not a static value to paste into
+every alert. The sender must generate a different ID for each new event:
 
 ```json
-{"PIN": "your_pin", "ID": "{{timenow}}", "EXCHANGE": "bybit", "SYMBOL": "BTC/USDT:USDT",
+{"PIN": "your_pin", "ID": "strategy-a:BTCUSDT:event-0001", "EXCHANGE": "bybit", "SYMBOL": "BTC/USDT:USDT",
  "SIDE": "buy", "ORDER_TYPE": "market", "QUANTITY": "0.01"}
 ```
 
